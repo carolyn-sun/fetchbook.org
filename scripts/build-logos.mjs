@@ -44,8 +44,18 @@ function generateLogos() {
 		process.exit(1);
 	}
 
-	// 1. Parse builtin.c to build a mapping from Logo "names" to its config
-	const builtinContent = fs.readFileSync(BUILTIN_C_PATH, "utf-8");
+	// 1. Parse logo definitions from .inc files (new format) and builtin.c (old format)
+	// Fastfetch moved logo configs from builtin.c to per-letter .inc files (a.inc, b.inc, ...)
+	let builtinContent = "";
+	if (fs.existsSync(BUILTIN_C_PATH)) {
+		builtinContent += fs.readFileSync(BUILTIN_C_PATH, "utf-8");
+	}
+	// Also read all .inc files in the ascii directory
+	for (const f of fs.readdirSync(LOGO_DIR)) {
+		if (f.endsWith(".inc")) {
+			builtinContent += "\n" + fs.readFileSync(path.join(LOGO_DIR, f), "utf-8");
+		}
+	}
 	const logoEntries = builtinContent.split(/{\s*\.names\s*=\s*{/);
 	logoEntries.shift(); // skip first chunk before any logo
 
