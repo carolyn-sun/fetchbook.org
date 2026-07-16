@@ -11,6 +11,7 @@ let results: any[] = [];
 
 // Check ownership: first try github_id, then fall back to username
 let isOwner = false;
+let ownerByGithubId = false;
 if (user) {
 	if (user.github_id) {
 		// Check if any device under this username belongs to the logged-in user's github_id
@@ -19,7 +20,10 @@ if (user) {
 		)
 			.bind(username)
 			.first() as any;
-		isOwner = ownerCheck?.github_id === user.github_id;
+		if (ownerCheck?.github_id === user.github_id) {
+			isOwner = true;
+			ownerByGithubId = true;
+		}
 	}
 	if (!isOwner) {
 		isOwner = user.username === username;
@@ -35,11 +39,11 @@ const hasOtherUsers = otherRes.results && otherRes.results.length > 0;
 
 if (isOwner) {
 	const res = await env.DB.prepare(
-		user!.github_id
+		ownerByGithubId
 			? "SELECT * FROM devices WHERE github_id = ? ORDER BY sort_order DESC, created_at DESC, id DESC"
 			: "SELECT * FROM devices WHERE username = ? ORDER BY sort_order DESC, created_at DESC, id DESC",
 	)
-		.bind(user!.github_id || username)
+		.bind(ownerByGithubId ? user!.github_id : username)
 		.all();
 	results = res.results;
 } else {
