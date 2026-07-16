@@ -88,10 +88,21 @@ function generateLogos() {
 	}
 
 	// 2. Parse all txt files, map to their parsed HTML string
-	const files = fs.readdirSync(LOGO_DIR).filter((f) => f.endsWith(".txt"));
+	// Fastfetch organizes logos into alphabetical subdirectories (a/, b/, ..., z/)
+	const files = [];
+	for (const entry of fs.readdirSync(LOGO_DIR)) {
+		const entryPath = path.join(LOGO_DIR, entry);
+		if (fs.statSync(entryPath).isDirectory()) {
+			for (const f of fs.readdirSync(entryPath)) {
+				if (f.endsWith(".txt")) files.push({ name: f, dir: entryPath });
+			}
+		} else if (entry.endsWith(".txt")) {
+			files.push({ name: entry, dir: LOGO_DIR });
+		}
+	}
 	const resultData = {};
 
-	for (const file of files) {
+	for (const { name: file, dir } of files) {
 		const baseName = file.replace(".txt", "");
 		const macroName = `FASTFETCH_DATATEXT_LOGO_${baseName.toUpperCase()}`;
 		const config = configMap[macroName] || {
@@ -99,7 +110,7 @@ function generateLogos() {
 			colors: [COLOR_MAP.FF_COLOR_FG_DEFAULT],
 		};
 
-		const rawText = fs.readFileSync(path.join(LOGO_DIR, file), "utf-8");
+		const rawText = fs.readFileSync(path.join(dir, file), "utf-8");
 
 		// Replace $<num> placeholders with color spans.
 		// Fastfetch colors are defined as $1, $2, etc., and they apply cross-line until the next token.
