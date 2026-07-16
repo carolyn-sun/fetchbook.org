@@ -17,7 +17,7 @@ type Runtime = import("@astrojs/cloudflare").Runtime<MyEnv>;
 declare global {
 	namespace App {
 		interface Locals extends Runtime {
-			user: { username: string } | null;
+			user: { username: string; github_id: number } | null;
 		}
 	}
 }

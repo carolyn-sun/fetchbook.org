@@ -1,6 +1,7 @@
 DROP TABLE IF EXISTS devices;
 CREATE TABLE devices (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  github_id INTEGER,
   username TEXT NOT NULL,
   device_info TEXT NOT NULL, -- JSON string
   raw_device_info TEXT, -- Raw fastfetch JSON array
@@ -18,6 +19,7 @@ CREATE TABLE devices (
   sort_order INTEGER DEFAULT 0
 );
 
+CREATE INDEX idx_devices_github_id ON devices(github_id);
 CREATE INDEX idx_devices_username ON devices(username);
 CREATE INDEX idx_devices_os ON devices(os);
 CREATE INDEX idx_devices_cpu ON devices(cpu);

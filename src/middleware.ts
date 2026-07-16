@@ -11,7 +11,11 @@ export const onRequest = defineMiddleware(async (context, next) => {
 		try {
 			const payload = await verify(token, JWT_SECRET, "HS256");
 			if (payload && typeof payload.username === "string") {
-				context.locals.user = { username: payload.username };
+				context.locals.user = {
+					username: payload.username,
+					github_id:
+						typeof payload.github_id === "number" ? payload.github_id : 0,
+				};
 			} else {
 				context.locals.user = null;
 				context.cookies.delete("auth_token", { path: "/" });

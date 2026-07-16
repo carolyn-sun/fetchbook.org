@@ -12,9 +12,11 @@ export const POST: APIRoute = async ({ request, params, locals, redirect }) => {
 		const noteValue = formData.get("note");
 		const note = noteValue ? String(noteValue).slice(0, 20) : null;
 		await env.DB.prepare(
-			"UPDATE devices SET note = ? WHERE id = ? AND username = ?",
+			user.github_id
+				? "UPDATE devices SET note = ? WHERE id = ? AND github_id = ?"
+				: "UPDATE devices SET note = ? WHERE id = ? AND username = ?",
 		)
-			.bind(note, id, user.username)
+			.bind(note, id, user.github_id || user.username)
 			.run();
 	}
 
@@ -23,9 +25,11 @@ export const POST: APIRoute = async ({ request, params, locals, redirect }) => {
 		if (action === "up" || action === "down") {
 			const sortOrderOffset = action === "up" ? 1 : -1;
 			await env.DB.prepare(
-				"UPDATE devices SET sort_order = sort_order + ? WHERE id = ? AND username = ?",
+				user.github_id
+					? "UPDATE devices SET sort_order = sort_order + ? WHERE id = ? AND github_id = ?"
+					: "UPDATE devices SET sort_order = sort_order + ? WHERE id = ? AND username = ?",
 			)
-				.bind(sortOrderOffset, id, user.username)
+				.bind(sortOrderOffset, id, user.github_id || user.username)
 				.run();
 		}
 	}

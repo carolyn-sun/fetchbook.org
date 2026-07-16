@@ -29,6 +29,7 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
 		return new Response("Unauthorized: Please login.", { status: 401 });
 	}
 	const username = user.username;
+	const githubId = user.github_id;
 
 	let deviceInfo: any;
 	let rawObj: any = null;
@@ -58,9 +59,11 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
 	}
 
 	const countRes = await env.DB.prepare(
-		"SELECT COUNT(*) as count FROM devices WHERE username = ?",
+		githubId
+			? "SELECT COUNT(*) as count FROM devices WHERE github_id = ?"
+			: "SELECT COUNT(*) as count FROM devices WHERE username = ?",
 	)
-		.bind(username)
+		.bind(githubId || username)
 		.first();
 	const count = Number((countRes as any)?.count) || 0;
 	if (count >= 50) {
@@ -71,16 +74,19 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
 	}
 
 	const maxSortRes = await env.DB.prepare(
-		"SELECT MAX(sort_order) as maxSort FROM devices WHERE username = ?",
+		githubId
+			? "SELECT MAX(sort_order) as maxSort FROM devices WHERE github_id = ?"
+			: "SELECT MAX(sort_order) as maxSort FROM devices WHERE username = ?",
 	)
-		.bind(username)
+		.bind(githubId || username)
 		.first();
 	const newSortOrder = (Number((maxSortRes as any)?.maxSort) || 0) + 1;
 
 	await env.DB.prepare(
-		"INSERT INTO devices (username, device_info, raw_device_info, is_public, sort_order) VALUES (?, ?, ?, ?, ?)",
+		"INSERT INTO devices (github_id, username, device_info, raw_device_info, is_public, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
 	)
 		.bind(
+			githubId || null,
 			username,
 			JSON.stringify(sanitized),
 			sanitizedRaw ? JSON.stringify(sanitizedRaw) : null,
