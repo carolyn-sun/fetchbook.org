@@ -9,6 +9,15 @@ export const sanitizeDeviceInfo = (info: any): any => {
 		"ip address",
 		"mac",
 		"mac address",
+		"serial",
+		"serialnumber",
+		"serial number",
+		"uuid",
+		"machineid",
+		"machine id",
+		"boardserial",
+		"chassisserial",
+		"biosserial",
 	]);
 
 	const ipv4Regex = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
