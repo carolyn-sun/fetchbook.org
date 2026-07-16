@@ -85,12 +85,28 @@ export const GET: APIRoute = async ({ url, redirect, cookies }) => {
 		});
 	const userData = (await userRes.json()) as any;
 	const username = userData.login;
+	const githubId = userData.id;
 
-	if (!username)
+	if (!username || !githubId)
 		return new Response("GitHub account has no valid login", { status: 400 });
+
+	// If the user has renamed their GitHub account, update all their devices
+	await env.DB.prepare(
+		"UPDATE devices SET username = ? WHERE github_id = ? AND username != ?",
+	)
+		.bind(username, githubId, username)
+		.run();
+
+	// Backfill github_id for existing devices that only have username
+	await env.DB.prepare(
+		"UPDATE devices SET github_id = ? WHERE username = ? AND github_id IS NULL",
+	)
+		.bind(githubId, username)
+		.run();
 
 	const payload = {
 		username,
+		github_id: githubId,
 		exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7, // 7 days
 	};
 	const token = await sign(payload, env.JWT_SECRET, "HS256");

@@ -6,8 +6,12 @@ export const POST: APIRoute = async ({ locals, redirect }) => {
 	if (!user) {
 		return new Response("Unauthorized", { status: 401 });
 	}
-	await env.DB.prepare("DELETE FROM devices WHERE username = ?")
-		.bind(user.username)
+	await env.DB.prepare(
+		user.github_id
+			? "DELETE FROM devices WHERE github_id = ?"
+			: "DELETE FROM devices WHERE username = ?",
+	)
+		.bind(user.github_id || user.username)
 		.run();
 	return redirect("/privacy");
 };

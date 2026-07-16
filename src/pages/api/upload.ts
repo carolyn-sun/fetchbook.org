@@ -23,10 +23,13 @@ export const POST: APIRoute = async ({ request }) => {
 
 	const token = authHeader.split(" ")[1];
 	let finalUsername = "";
+	let finalGithubId = 0;
 	try {
 		const payload = await verify(token, env.JWT_SECRET, "HS256");
 		if (!payload || typeof payload.username !== "string") throw new Error();
 		finalUsername = payload.username;
+		finalGithubId =
+			typeof payload.github_id === "number" ? payload.github_id : 0;
 	} catch {
 		return new Response(
 			JSON.stringify({
@@ -110,9 +113,11 @@ export const POST: APIRoute = async ({ request }) => {
 	}
 
 	const countRes = await env.DB.prepare(
-		"SELECT COUNT(*) as count FROM devices WHERE username = ?",
+		finalGithubId
+			? "SELECT COUNT(*) as count FROM devices WHERE github_id = ?"
+			: "SELECT COUNT(*) as count FROM devices WHERE username = ?",
 	)
-		.bind(finalUsername)
+		.bind(finalGithubId || finalUsername)
 		.first();
 	const count = Number((countRes as any)?.count) || 0;
 	if (count >= 50) {
@@ -126,16 +131,19 @@ export const POST: APIRoute = async ({ request }) => {
 	}
 
 	const maxSortRes = await env.DB.prepare(
-		"SELECT MAX(sort_order) as maxSort FROM devices WHERE username = ?",
+		finalGithubId
+			? "SELECT MAX(sort_order) as maxSort FROM devices WHERE github_id = ?"
+			: "SELECT MAX(sort_order) as maxSort FROM devices WHERE username = ?",
 	)
-		.bind(finalUsername)
+		.bind(finalGithubId || finalUsername)
 		.first();
 	const newSortOrder = (Number((maxSortRes as any)?.maxSort) || 0) + 1;
 
 	await env.DB.prepare(
-		"INSERT INTO devices (username, device_info, raw_device_info, is_public, sort_order) VALUES (?, ?, ?, ?, ?)",
+		"INSERT INTO devices (github_id, username, device_info, raw_device_info, is_public, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
 	)
 		.bind(
+			finalGithubId || null,
 			finalUsername,
 			JSON.stringify(sanitized),
 			sanitizedRaw ? JSON.stringify(sanitizedRaw) : null,
