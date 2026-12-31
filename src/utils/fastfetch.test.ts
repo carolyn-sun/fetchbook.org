@@ -5,6 +5,7 @@ import {
 	formatFastfetchResult,
 	normalizeJSON,
 	parseTextInfo,
+	safeParseDeviceInfo,
 	sanitizeDeviceInfo,
 	toGB,
 } from "./fastfetch";
@@ -22,7 +23,7 @@ describe("fastfetch Utilities", () => {
 		});
 
 		it("returns '0.00' for negative or invalid bytes", () => {
-			expect(toGB(-100)).toBe("-0.00 GiB");
+			expect(toGB(-100)).toBe("0.00 GiB");
 			expect(toGB(undefined as unknown as number)).toBe("");
 		});
 	});
@@ -78,6 +79,13 @@ describe("fastfetch Utilities", () => {
 
 			// Under Object.create(null), Object.getPrototypeOf should be strictly null
 			expect(Object.getPrototypeOf(sanitized)).toBeNull();
+		});
+
+		it("preserves timestamps without false-positive IPv6 redaction", () => {
+			const data = { time: "12:34:56", ipv6: "2001:db8::1" };
+			const sanitized = sanitizeDeviceInfo(data);
+			expect(sanitized.time).toBe("12:34:56");
+			expect(sanitized.ipv6).toBe("[REDACTED_IP]");
 		});
 
 		it("preserves primitives properly", () => {
@@ -145,6 +153,32 @@ describe("fastfetch Utilities", () => {
 			};
 			const formatted = formatFastfetchResult("cpu", cpuRaw);
 			expect(formatted).toBe("Intel Core i7 (8) @ 4.00 GHz");
+		});
+
+		it("formats sub-minute uptime and unknown GPU types gracefully", () => {
+			expect(formatFastfetchResult("uptime", { uptime: 15000 })).toBe(
+				"< 1 min",
+			);
+			const gpus = formatFastfetchResult("gpu", [
+				{ name: "Apple M4 Pro", type: "Unknown" },
+			]) as any[];
+			expect(gpus).toHaveLength(1);
+			expect(gpus[0].value).toBe("Apple M4 Pro");
+		});
+
+		it("safeParseDeviceInfo falls back cleanly on malformed JSON", () => {
+			expect(
+				safeParseDeviceInfo({
+					raw_device_info: "{broken json",
+					device_info: JSON.stringify({ OS: "Linux" }),
+				}),
+			).toEqual({ OS: "Linux" });
+			expect(
+				safeParseDeviceInfo({
+					raw_device_info: "{broken",
+					device_info: "{also broken",
+				}),
+			).toEqual({});
 		});
 
 		it("formats multi-item disk arrays safely without exploding", () => {
