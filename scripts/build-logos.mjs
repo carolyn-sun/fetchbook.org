@@ -28,41 +28,58 @@ const COLOR_MAP = {
 };
 
 function generateLogos() {
-	if (!fs.existsSync(TARGET_DIR)) {
-		console.log("Cloning fastfetch...");
-		execSync(
-			`git clone --depth 1 https://github.com/fastfetch-cli/fastfetch.git ${TARGET_DIR}`,
-			{ stdio: "inherit" },
-		);
-	} else {
-		console.log("Pulling latest fastfetch...");
-		execSync(`git -C ${TARGET_DIR} pull`, { stdio: "inherit" });
+	try {
+		if (!fs.existsSync(TARGET_DIR)) {
+			console.log("Cloning fastfetch...");
+			execSync(
+				`git clone --depth 1 https://github.com/fastfetch-cli/fastfetch.git "${TARGET_DIR}"`,
+				{ stdio: "inherit" },
+			);
+		} else {
+			console.log("Pulling latest fastfetch...");
+			execSync(`git -C "${TARGET_DIR}" pull`, { stdio: "inherit" });
+		}
+	} catch (err) {
+		if (fs.existsSync(LOGO_DIR)) {
+			console.warn(
+				"Warning: failed to update .fastfetch from remote; using local copy.",
+			);
+		} else if (fs.existsSync(OUT_FILE)) {
+			console.warn(
+				"Warning: failed to clone fastfetch; keeping existing src/logos.ts.",
+			);
+			return;
+		} else {
+			console.error("Failed to fetch fastfetch repository:", err);
+			process.exit(1);
+		}
 	}
 
 	if (!fs.existsSync(LOGO_DIR)) {
+		if (fs.existsSync(OUT_FILE)) {
+			console.warn("Logo directory missing; keeping existing src/logos.ts.");
+			return;
+		}
 		console.error("Failed to clone fastfetch repository");
 		process.exit(1);
 	}
 
 	// 1. Parse logo definitions from .inc files (new format) and builtin.c (old format)
-	// Fastfetch moved logo configs from builtin.c to per-letter .inc files (a.inc, b.inc, ...)
 	let builtinContent = "";
 	if (fs.existsSync(BUILTIN_C_PATH)) {
 		builtinContent += fs.readFileSync(BUILTIN_C_PATH, "utf-8");
 	}
-	// Also read all .inc files in the ascii directory
 	for (const f of fs.readdirSync(LOGO_DIR)) {
 		if (f.endsWith(".inc")) {
-			builtinContent += "\n" + fs.readFileSync(path.join(LOGO_DIR, f), "utf-8");
+			builtinContent += `\n${fs.readFileSync(path.join(LOGO_DIR, f), "utf-8")}`;
 		}
 	}
 	const logoEntries = builtinContent.split(/{\s*\.names\s*=\s*{/);
-	logoEntries.shift(); // skip first chunk before any logo
+	logoEntries.shift();
 
-	const configMap = {}; // Maps Macro (e.g. FASTFETCH_DATATEXT_LOGO_MACOS) to Object
+	const configMap = {};
 
 	for (const entry of logoEntries) {
-		// Extract names: "macOS", "macos"
 		const namesMatch = entry.match(/([^}]+)}/);
 		if (!namesMatch) continue;
 		const namesRaw = namesMatch[1];
@@ -70,14 +87,12 @@ function generateLogos() {
 			m[1].toLowerCase(),
 		);
 
-		// Extract lines macro: FASTFETCH_DATATEXT_LOGO_MACOS
 		const linesMatch = entry.match(
 			/\.lines\s*=\s*(FASTFETCH_DATATEXT_LOGO_[A-Z0-9_]+)/,
 		);
 		if (!linesMatch) continue;
 		const linesMacro = linesMatch[1];
 
-		// Extract colors array
 		const colorsMatch = entry.match(/\.colors\s*=\s*{([^}]+)}/);
 		const colors = [];
 		if (colorsMatch) {
@@ -97,8 +112,7 @@ function generateLogos() {
 		}
 	}
 
-	// 2. Parse all txt files, map to their parsed HTML string
-	// Fastfetch organizes logos into alphabetical subdirectories (a/, b/, ..., z/)
+	// 2. Parse all txt files and deduplicate templates by canonical baseName
 	const files = [];
 	for (const entry of fs.readdirSync(LOGO_DIR)) {
 		const entryPath = path.join(LOGO_DIR, entry);
@@ -110,7 +124,9 @@ function generateLogos() {
 			files.push({ name: entry, dir: LOGO_DIR });
 		}
 	}
-	const resultData = {};
+
+	const templates = {};
+	const aliasToTemplate = {};
 
 	for (const { name: file, dir } of files) {
 		const baseName = file.replace(".txt", "");
@@ -122,8 +138,6 @@ function generateLogos() {
 
 		const rawText = fs.readFileSync(path.join(dir, file), "utf-8");
 
-		// Replace $<num> placeholders with color spans.
-		// Fastfetch colors are defined as $1, $2, etc., and they apply cross-line until the next token.
 		let currentIdx = 0;
 		const htmlLines = rawText.split("\n").map((line) => {
 			const r = line
@@ -135,12 +149,9 @@ function generateLogos() {
 
 			for (let i = 0; i < parts.length; i++) {
 				if (parts[i].match(/^\$[0-9]$/)) {
-					// Update stateful color index
 					currentIdx = parseInt(parts[i].charAt(1), 10) - 1;
 				} else if (parts[i]) {
-					// Validate Fastfetch native escape: $$ translates to a single $
 					const mappedText = parts[i].replaceAll("$$", "$");
-					// Wrap the text completely in the current inherited color
 					const color =
 						config.colors[currentIdx] || config.colors[0] || "#d4d4d4";
 					out += `<span style="color: ${color}">${mappedText}</span>`;
@@ -149,61 +160,84 @@ function generateLogos() {
 			return out;
 		});
 
+		const html = htmlLines.join("\n");
+		let assigned = false;
 		for (const name of config.names) {
-			if (!resultData[name]) resultData[name] = htmlLines.join("\n");
+			if (!aliasToTemplate[name]) {
+				aliasToTemplate[name] = baseName;
+				assigned = true;
+			}
+		}
+		if (assigned) {
+			templates[baseName] = html;
 		}
 	}
 
-	// Generate TS Output
+	const aliasEntries = Object.entries(aliasToTemplate)
+		.map(
+			([alias, tpl]) => `  ${JSON.stringify(alias)}: T[${JSON.stringify(tpl)}]`,
+		)
+		.join(",\n");
+
+	// Generate deduplicated TS Output with precomputed regex table
 	const outTS = `// AUTO GENERATED. DO NOT EDIT.
-export const LOGOS: Record<string, string> = ${JSON.stringify(resultData, null, 2)};
+const T: Record<string, string> = ${JSON.stringify(templates)};
+
+export const LOGOS: Record<string, string> = {
+${aliasEntries}
+};
 
 const ANDROID_ALIASES = [
-  "hyperos", "miui", "coloros", "originos", "oxygenos", "flyme", 
-  "magicos", "zui", "realme", "emui", "oneui", "lineageos", "cyngn", 
+  "hyperos", "miui", "coloros", "originos", "oxygenos", "flyme",
+  "magicos", "zui", "realme", "emui", "oneui", "lineageos", "cyngn",
   "cyanogen", "funouch", "funtouch"
 ];
 
+const SORTED_KEYS = Object.keys(LOGOS).sort((a, b) => b.length - a.length);
+const KEY_REGEXES: [string, RegExp][] = SORTED_KEYS.map((key) => [
+  key,
+  new RegExp(\`\\\\b\${key.replace(/[-\\\\/\\\\^$*+?.()|[\\\\]{}]/g, "\\\\$&")}\\\\b\`),
+]);
+
 export const getLogoForOS = (...osList: (string | undefined)[]) => {
   const names = osList.filter(Boolean) as string[];
-  if (names.length === 0) return LOGOS.debian || '';
-  
-  const sortedKeys = Object.keys(LOGOS).sort((a, b) => b.length - a.length);
+  const fallback = LOGOS.unknown || LOGOS.debian || "";
+  if (names.length === 0) return fallback;
 
   for (const os of names) {
     const lower = os.toLowerCase();
-    
+
     // Exact match
     if (LOGOS[lower]) return LOGOS[lower];
 
-    // Exact word boundary match
-    for (const key of sortedKeys) {
-      if (new RegExp(\`\\\\b\${key.replace(/[-\\\\/\\\\^$*+?.()|[\\\\]{}]/g, '\\\\$&')}\\\\b\`).test(lower)) {
+    // Exact word boundary match (precompiled regexes)
+    for (const [key, regex] of KEY_REGEXES) {
+      if (regex.test(lower)) {
         return LOGOS[key];
       }
     }
-    
+
     // Android variants fallback
     for (const alias of ANDROID_ALIASES) {
-      if (lower.includes(alias)) return LOGOS.android || '';
+      if (lower.includes(alias)) return LOGOS.android || fallback;
     }
   }
 
   // Fuzzy fallback
   for (const os of names) {
     const lower = os.toLowerCase();
-    for (const key of sortedKeys) {
+    for (const key of SORTED_KEYS) {
       if (lower.includes(key)) return LOGOS[key];
     }
   }
 
-  return LOGOS.debian || '';
+  return fallback;
 };
 `;
 
 	fs.writeFileSync(OUT_FILE, outTS, "utf-8");
 	console.log(
-		`Successfully generated logos.ts with ${Object.keys(resultData).length} aliases from fastfetch submodule.`,
+		`Successfully generated logos.ts with ${Object.keys(aliasToTemplate).length} aliases (${Object.keys(templates).length} unique templates).`,
 	);
 }
 
