@@ -1,28 +1,26 @@
 ---
-import Layout from '../../layouts/Layout.astro';
-import FastfetchRender from '../../components/FastfetchRender.astro';
-import { normalizeJSON } from '../../utils/fastfetch';
-
-const { username } = Astro.params;
-const user = Astro.locals.user;
+import FastfetchRender from "../../components/FastfetchRender.astro";
+import Layout from "../../layouts/Layout.astro";
+import { buildOwnershipFilter } from "../../utils/auth";
 import { typedEnv as env } from "../../utils/env";
+import { safeParseDeviceInfo } from "../../utils/fastfetch";
+
+const username = Astro.params.username || "";
+const user = Astro.locals.user;
 
 let results: any[] = [];
 
-// Check ownership: first try github_id, then fall back to username
+// Check ownership: first check github_id match, then fall back to username
 let isOwner = false;
-let ownerByGithubId = false;
 if (user) {
 	if (user.github_id) {
-		// Check if any device under this username belongs to the logged-in user's github_id
-		const ownerCheck = await env.DB.prepare(
+		const ownerCheck = (await env.DB.prepare(
 			"SELECT github_id FROM devices WHERE username = ? AND github_id IS NOT NULL LIMIT 1",
 		)
 			.bind(username)
-			.first() as any;
+			.first()) as { github_id?: number } | null;
 		if (ownerCheck?.github_id === user.github_id) {
 			isOwner = true;
-			ownerByGithubId = true;
 		}
 	}
 	if (!isOwner) {
@@ -37,36 +35,35 @@ const otherRes = await env.DB.prepare(
 	.all();
 const hasOtherUsers = otherRes.results && otherRes.results.length > 0;
 
-if (isOwner) {
+if (isOwner && user) {
+	const ownership = buildOwnershipFilter(user);
 	const res = await env.DB.prepare(
-		ownerByGithubId
-			? "SELECT * FROM devices WHERE github_id = ? ORDER BY sort_order DESC, created_at DESC, id DESC"
-			: "SELECT * FROM devices WHERE username = ? ORDER BY sort_order DESC, created_at DESC, id DESC",
+		`SELECT * FROM devices WHERE ${ownership.clause} ORDER BY sort_order DESC, created_at DESC, id DESC`,
 	)
-		.bind(ownerByGithubId ? user!.github_id : username)
+		.bind(...ownership.params)
 		.all();
-	results = res.results;
+	results = res.results || [];
 } else {
 	const res = await env.DB.prepare(
 		"SELECT * FROM devices WHERE username = ? AND is_public = 1 ORDER BY sort_order DESC, created_at DESC, id DESC",
 	)
 		.bind(username)
 		.all();
-	results = res.results;
+	results = res.results || [];
 }
 
 if (!isOwner && results.length === 0) {
 	Astro.response.status = 404;
 }
 
-
+const shareUrl = `${Astro.url.origin}/user/${encodeURIComponent(username)}`;
 ---
 
 {!isOwner && results.length === 0 ? (
 	<Layout title="Not Found">
 		<div style="text-align: center; margin-top: 4rem; margin-bottom: 4rem;">
 			<h2>404 - User Not Found</h2>
-			<p style="color: #666;">
+			<p class="muted-text">
 				This user does not exist or has no public devices.
 			</p>
 		</div>
@@ -75,10 +72,25 @@ if (!isOwner && results.length === 0) {
 	<Layout title={`${username}'s fetchbook`}>
 		<h2>{username}'s fetchbook</h2>
 
+		{results.length > 0 && (
+			<div class="share-row">
+				<strong class="secondary-text" style="font-size: 0.9rem;">Share</strong>
+				<div id="share-link" class="share-link-box">{shareUrl}</div>
+				<button type="button" id="copy-btn" class="secondary-btn">
+					Copy
+				</button>
+			</div>
+		)}
 
-		
 		{results.length === 0 ? (
-			<p>No devices found or they are private.</p>
+			<div class="info-panel" style="text-align: center;">
+				<p style="margin: 0 0 12px 0;">
+					You haven't uploaded any devices yet.
+				</p>
+				<a href="/" class="primary-btn">
+					Upload your first device
+				</a>
+			</div>
 		) : (
 			results.map((row: any) => (
 				<div class="card">
@@ -93,24 +105,23 @@ if (!isOwner && results.length === 0) {
 									)}
 								</div>
 							)}
-							
+
 							{isOwner ? (
 								<form
 									method="post"
 									action={`/api/device/${row.id}/edit`}
 									class="card-note-form"
-									onsubmit={"return false;"}
 								>
 									<input
 										type="text"
 										name="note"
 										value={row.note || ""}
 										placeholder="Add a note..."
-										title="Edit note"
-										maxlength="20"
-										onchange={`const f = this.form; if(f) fetch(f.action, { method: 'POST', body: new URLSearchParams(new FormData(f)) }).finally(() => this.blur());`}
+										title="Edit note (press Enter to save)"
+										maxlength="40"
 										class="card-note-input"
 									/>
+									<span class="note-status" aria-live="polite"></span>
 								</form>
 							) : row.note ? (
 								<h3 class="card-note-title">{row.note}</h3>
@@ -123,12 +134,11 @@ if (!isOwner && results.length === 0) {
 									method="post"
 									action={`/api/device/${row.id}/edit`}
 									class="card-action-form"
-									onsubmit={"return false;"}
 								>
 									<button
 										type="button"
 										title="Move Up"
-										onclick={`fetch(this.form?.action || '', { method: 'POST', body: new URLSearchParams({ action: 'up' }) }).then(() => { const c = this.closest('.card'); const p = c?.previousElementSibling; if (p?.classList.contains('card')) c?.parentNode?.insertBefore(c, p); });`}
+										data-move-action="up"
 										class="secondary-btn"
 									>
 										↑
@@ -136,7 +146,7 @@ if (!isOwner && results.length === 0) {
 									<button
 										type="button"
 										title="Move Down"
-										onclick={`fetch(this.form?.action || '', { method: 'POST', body: new URLSearchParams({ action: 'down' }) }).then(() => { const c = this.closest('.card'); const n = c?.nextElementSibling; if (n?.classList.contains('card')) c?.parentNode?.insertBefore(n, c); });`}
+										data-move-action="down"
 										class="secondary-btn"
 									>
 										↓
@@ -146,7 +156,6 @@ if (!isOwner && results.length === 0) {
 									method="post"
 									action={`/api/device/${row.id}/visibility`}
 									class="card-action-form"
-									onsubmit={"return false;"}
 								>
 									<input
 										type="hidden"
@@ -155,7 +164,7 @@ if (!isOwner && results.length === 0) {
 									/>
 									<button
 										type="button"
-										onclick={`fetch(this.form?.action || '', { method: 'POST', body: new URLSearchParams(new FormData(this.form)) }).then(() => window.location.reload());`}
+										data-visibility-btn
 										class="secondary-btn"
 									>
 										{row.is_public ? "Make Private" : "Make Public"}
@@ -165,11 +174,10 @@ if (!isOwner && results.length === 0) {
 									method="post"
 									action={`/api/device/${row.id}/delete`}
 									class="card-action-form"
-									onsubmit={"return false;"}
 								>
 									<button
 										type="button"
-										onclick={`const t = this; if(t.dataset.confirm !== '1') { t.dataset.confirm = '1'; t.innerHTML = 'Confirm'; setTimeout(() => { t.dataset.confirm = '0'; t.innerHTML = 'Delete'; }, 3000); } else { fetch(t.form?.action || '', { method: 'POST' }).then(() => t.closest('.card')?.remove()); }`}
+										data-delete-btn
 										class="danger-btn"
 									>
 										Delete
@@ -181,16 +189,12 @@ if (!isOwner && results.length === 0) {
 					<div class="terminal-container">
 						<FastfetchRender
 							username={row.username}
-							info={
-								row.raw_device_info
-									? normalizeJSON(JSON.parse(row.raw_device_info))
-									: JSON.parse(row.device_info)
-							}
+							info={safeParseDeviceInfo(row)}
 						/>
 						<div class="card-time-wrapper">
 							<span class="card-time">
-								<time datetime={`${row.created_at.replace(" ", "T")}Z`}>
-									Uploaded at {row.created_at.slice(0, 16)} UTC
+								<time datetime={`${(row.created_at || "").replace(" ", "T")}Z`}>
+									Uploaded at {(row.created_at || "").slice(0, 16)} UTC
 								</time>
 							</span>
 						</div>
@@ -198,10 +202,13 @@ if (!isOwner && results.length === 0) {
 				</div>
 			))
 		)}
-		
+
 		{hasOtherUsers && (
 			<div style="text-align: center; margin-top: 4rem; margin-bottom: 2rem;">
-				<a href={`/random?exclude=${username}`} class="primary-btn">
+				<a
+					href={`/random?exclude=${encodeURIComponent(username)}`}
+					class="primary-btn"
+				>
 					Explore a random fetchbook ✨
 				</a>
 			</div>

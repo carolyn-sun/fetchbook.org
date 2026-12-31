@@ -1,20 +1,27 @@
 ---
 interface Props {
-  title: string;
+	title: string;
 }
 
 import { typedEnv as env } from "../utils/env";
 
 const { title } = Astro.props;
 const user = Astro.locals.user;
+const currentPath = Astro.url.pathname + Astro.url.search;
+const loginHref =
+	currentPath && currentPath !== "/"
+		? `/auth/github/login?returnTo=${encodeURIComponent(currentPath)}`
+		: "/auth/github/login";
 
-let totalDevicesCount = 0;
+let publicDevicesCount = 0;
 try {
-  const countRes = await env.DB.prepare(
-    "SELECT COUNT(*) as count FROM devices",
-  ).first();
-  totalDevicesCount = Number((countRes as any)?.count) || 0;
-} catch (e) {}
+	const countRes = await env.DB.prepare(
+		"SELECT COUNT(*) as count FROM devices WHERE is_public = 1",
+	).first();
+	publicDevicesCount = Number((countRes as any)?.count) || 0;
+} catch {
+	// Fallback to 0 if DB query fails
+}
 ---
 
 <html lang="en">
@@ -29,7 +36,7 @@ try {
     />
     <meta
       name="theme-color"
-      content="#000000"
+      content="#0d1117"
       media="(prefers-color-scheme: dark)"
     />
     <title>{title} - fetchbook.org</title>
@@ -37,102 +44,67 @@ try {
       name="description"
       content="fetchbook is where output from fastfetch is uploaded, shared, and explored."
     />
-    {/* Include styles mapping to the public dir */}
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/terminal.css" />
     <script is:inline src="/script.js" defer></script>
   </head>
   <body>
     <div id="root">
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "baseline",
-          flexWrap: "wrap",
-          gap: "1rem",
-          borderBottom: "1px solid #eee",
-          paddingBottom: "1rem",
-          marginBottom: "2rem",
-        }}
-      >
-        <h1 style={{ margin: 0 }}>
-          <a href="/" style={{ textDecoration: "none", color: "inherit" }}>
-            fetchbook.org
-          </a>
+      <header class="site-header">
+        <h1 class="site-title">
+          <a href="/">fetchbook.org</a>
         </h1>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: "10px",
-          }}
-        >
+        <nav class="site-nav">
           {
             user ? (
               <span class="header-user-block">
                 <span class="header-user-links">
                   <a
-                    href={`/user/${user.username}`}
-                    style={{ color: "#666", textDecoration: "underline" }}
+                    href={`/user/${encodeURIComponent(user.username)}`}
+                    class="nav-link"
                   >
                     my fetchbook
                   </a>
-                  <a
-                    href="/privacy"
-                    style={{ color: "#666", textDecoration: "underline" }}
-                  >
+                  <a href="/privacy" class="nav-link">
                     privacy
                   </a>
                 </span>
                 <span>
                   Logged in as <strong>{user.username}</strong> |{" "}
-                  <a
-                    href="/auth/logout"
-                    style={{ color: "#666", textDecoration: "underline" }}
+                  <form
+                    method="post"
+                    action="/auth/logout"
+                    style="display: inline; margin: 0;"
                   >
-                    Logout
-                  </a>
+                    <button type="submit" class="link-btn">
+                      Logout
+                    </button>
+                  </form>
                 </span>
               </span>
             ) : (
               <span class="header-user-block">
-                <a
-                  href="/privacy"
-                  style={{ color: "#666", textDecoration: "underline" }}
-                >
+                <a href="/privacy" class="nav-link">
                   Privacy
                 </a>
-                <a
-                  href="/auth/github/login"
-                  style={{ color: "#666", textDecoration: "underline" }}
-                >
+                <a href={loginHref} class="nav-link">
                   Login with GitHub
                 </a>
               </span>
             )
           }
-        </div>
-      </div>
-      <slot />
-      <footer
-        style={{
-          marginTop: "4rem",
-          paddingTop: "2rem",
-          borderTop: "1px solid #eee",
-          color: "#888",
-          fontSize: "0.85rem",
-          textAlign: "center",
-        }}
-      >
-        <span style="font-weight: bold; color: #666;"
-          >{totalDevicesCount.toLocaleString()}</span
-        > upload{totalDevicesCount === 1 ? "" : "s"} · fetchbook.org ·{" "}
+        </nav>
+      </header>
+      <main>
+        <slot />
+      </main>
+      <footer class="site-footer">
+        <span class="site-footer-count"
+          >{publicDevicesCount.toLocaleString()}</span
+        > public upload{publicDevicesCount === 1 ? "" : "s"} · fetchbook.org ·{" "}
         <a
           href="https://github.com/carolyn-sun/fetchbook.org"
           target="_blank"
-          style={{ color: "#888", textDecoration: "underline" }}
           rel="noopener"
         >
           carolyn-sun/fetchbook.org

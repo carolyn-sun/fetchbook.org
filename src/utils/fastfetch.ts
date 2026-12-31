@@ -1,34 +1,50 @@
-// Helper to sanitize MAC/IP and related sensitive fields
+// Modules whose entire payload should be stripped before storage/display
+const SENSITIVE_MODULE_TYPES = new Set<string>([
+	"localip",
+	"publicip",
+	"wifi",
+	"dns",
+	"bluetooth",
+	"bluetoothradio",
+]);
+
+// Case-insensitive set of keys whose values should not be uploaded verbatim.
+const SENSITIVE_KEYS = new Set<string>([
+	"localip",
+	"local ip",
+	"publicip",
+	"public ip",
+	"ip",
+	"ip address",
+	"mac",
+	"mac address",
+	"bssid",
+	"ssid",
+	"serial",
+	"serialnumber",
+	"serial number",
+	"uuid",
+	"machineid",
+	"machine id",
+	"boardserial",
+	"chassisserial",
+	"biosserial",
+]);
+
+const ipv4Regex = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
+// Strict IPv6 matcher (full 8-group or ::-compressed) that avoids false positives on HH:MM:SS timestamps or C++ ::
+const ipv6Regex =
+	/(?<![A-Za-z0-9_])(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,7}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?|:(?::[0-9A-Fa-f]{1,4}){1,7})(?![A-Za-z0-9_:])/g;
+const macRegex = /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g;
+
+export const stripBom = (text: string): string => text.replace(/^\uFEFF/, "");
+
+// Helper to sanitize MAC/IP, hardware identifiers, and sensitive fastfetch modules
 export const sanitizeDeviceInfo = (info: any): any => {
-	// Case-insensitive set of keys whose values should not be uploaded verbatim.
-	// At minimum include local IP fields; extend with other obviously sensitive keys.
-	const SENSITIVE_KEYS = new Set<string>([
-		"localip",
-		"local ip",
-		"ip",
-		"ip address",
-		"mac",
-		"mac address",
-		"serial",
-		"serialnumber",
-		"serial number",
-		"uuid",
-		"machineid",
-		"machine id",
-		"boardserial",
-		"chassisserial",
-		"biosserial",
-	]);
-
-	const ipv4Regex = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
-	// Simple IPv6 matcher; not fully strict but good enough for redaction.
-	const ipv6Regex = /\b(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}\b/g;
-	const macRegex = /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g;
-
 	const redactString = (value: string): string => {
 		let redacted = value;
 		redacted = redacted.replace(ipv4Regex, "[REDACTED_IP]");
-		redacted = redacted.replace(macRegex, "[REDACTED_MAC]"); // Mac must run before IPv6 because IPv6 format encompasses MAC formats
+		redacted = redacted.replace(macRegex, "[REDACTED_MAC]"); // MAC must run before IPv6
 		redacted = redacted.replace(ipv6Regex, "[REDACTED_IP]");
 		return redacted;
 	};
@@ -56,6 +72,18 @@ export const sanitizeDeviceInfo = (info: any): any => {
 
 		if (Array.isArray(value)) {
 			return value
+				.filter((item) => {
+					// Drop entire fastfetch module objects for sensitive module types
+					if (
+						item &&
+						typeof item === "object" &&
+						typeof item.type === "string" &&
+						SENSITIVE_MODULE_TYPES.has(item.type.toLowerCase())
+					) {
+						return false;
+					}
+					return true;
+				})
 				.map((item) => sanitize(item))
 				.filter((item) => item !== undefined);
 		}
@@ -74,7 +102,7 @@ export const sanitizeDeviceInfo = (info: any): any => {
 };
 
 export const parseTextInfo = (text: string) => {
-	const lines = text.split("\n");
+	const lines = stripBom(text).split("\n");
 	const result: Record<string, string> = Object.create(null);
 	for (const line of lines) {
 		if (line.trim() === "") continue;
@@ -92,6 +120,7 @@ export const parseTextInfo = (text: string) => {
 	}
 	return result;
 };
+
 const KEY_MAP: Record<string, string> = {
 	os: "OS",
 	host: "Host",
@@ -121,7 +150,8 @@ const KEY_MAP: Record<string, string> = {
 };
 
 export const toGB = (b?: number) => {
-	if (typeof b !== "number") return "";
+	if (typeof b !== "number" || !Number.isFinite(b)) return "";
+	if (b <= 0) return "0.00 GiB";
 	return `${(b / 1024 / 1024 / 1024).toFixed(2)} GiB`;
 };
 
@@ -130,7 +160,6 @@ export const formatFastfetchResult = (
 	result: any,
 ): string | { keySuffix?: string; value: string }[] => {
 	if (typeof result === "string") return result;
-	// If there's an error string, return it instead of printing blank or undefined
 	if (result?.error) return String(result.error);
 	if (!result || typeof result !== "object") return String(result);
 
@@ -145,12 +174,13 @@ export const formatFastfetchResult = (
 	if (t === "kernel")
 		return `${result.name || ""} ${result.release || result.version || ""}`.trim();
 	if (t === "uptime") {
-		let s = (result.uptime || 0) / 1000;
+		let s = Math.max(0, (result.uptime || 0) / 1000);
 		const days = Math.floor(s / 86400);
 		s %= 86400;
 		const hours = Math.floor(s / 3600);
 		s %= 3600;
 		const mins = Math.floor(s / 60);
+		if (days === 0 && hours === 0 && mins === 0) return "< 1 min";
 		const pd = days > 0 ? `${days} days, ` : "";
 		const ph = hours > 0 ? `${hours} hours, ` : "";
 		const pm = mins > 0 ? `${mins} mins` : "";
@@ -192,12 +222,12 @@ export const formatFastfetchResult = (
 	if (t === "gpu") {
 		if (!Array.isArray(result)) result = [result];
 		return result
-			.filter((g: any) => g.type === "Discrete" || g.type === "Integrated")
+			.filter((g: any) => Boolean(g && (g.name || g.gpu)))
 			.map((g: any, index: number, arr: any[]) => {
 				const freq = g.frequency || 0;
 				const freqStr = freq > 0 ? `@ ${(freq / 1000).toFixed(2)} GHz ` : "";
 				const cores = g.coreCount ? `(${g.coreCount}) ` : "";
-				const typ = g.type ? `[${g.type}]` : "";
+				const typ = g.type && g.type !== "Unknown" ? `[${g.type}]` : "";
 				const suffix = arr.length > 1 ? ` (${index + 1})` : "";
 				return {
 					keySuffix: suffix,
@@ -238,18 +268,24 @@ export const formatFastfetchResult = (
 				let perc = 0;
 				if (bytes.total)
 					perc = Math.round((bytes.used / bytes.total) * 100) || 0;
+				const fsStr = d.filesystem ? ` - ${d.filesystem}` : "";
 				const ro = d.volumeType?.includes("Read-only") ? " [Read-only]" : "";
 				return {
 					keySuffix: suffix,
-					value: `${toGB(bytes.used)} / ${toGB(bytes.total)} (${perc}%) - ${d.filesystem}${ro}`,
+					value: `${toGB(bytes.used)} / ${toGB(bytes.total)} (${perc}%)${fsStr}${ro}`,
 				};
 			})
 			.filter(Boolean);
 	}
 	if (t === "battery") {
+		const formatOne = (b: any) => {
+			if (b?.capacity === undefined || b?.capacity === null) return "";
+			const status = b.status ? ` [${b.status}]` : "";
+			return `${b.capacity}%${status}`;
+		};
 		if (Array.isArray(result))
-			return result.map((b: any) => `${b.capacity}% [${b.status}]`).join(", ");
-		return `${result.capacity}% [${result.status}]`;
+			return result.map(formatOne).filter(Boolean).join(", ");
+		return formatOne(result);
 	}
 	if (t === "poweradapter") {
 		if (!Array.isArray(result)) result = [result];
@@ -313,10 +349,10 @@ export const normalizeJSON = (parsed: any): Record<string, string> => {
 	if (Array.isArray(parsed)) {
 		const result: Record<string, string> = Object.create(null);
 		for (const item of parsed) {
-			if (!item.type) continue;
+			if (!item || typeof item !== "object" || !item.type) continue;
 			if (item.error) continue; // Fastfetch natively skips printing modules that threw errors
-			const lowerType = item.type.toLowerCase();
-			if (lowerType === "localip") continue;
+			const lowerType = String(item.type).toLowerCase();
+			if (SENSITIVE_MODULE_TYPES.has(lowerType)) continue;
 
 			// Handle User@Host extraction specifically if title module
 			if (lowerType === "title" && item.result) {
@@ -355,6 +391,35 @@ export const normalizeJSON = (parsed: any): Record<string, string> => {
 		return result;
 	} else if (typeof parsed === "object" && parsed !== null) {
 		return parsed;
+	}
+	return {};
+};
+
+/**
+ * Safely parses stored device row into a normalized key/value dictionary
+ * without throwing on malformed JSON.
+ */
+export const safeParseDeviceInfo = (row: {
+	raw_device_info?: string | null;
+	device_info?: string | null;
+}): Record<string, any> => {
+	if (row.raw_device_info) {
+		try {
+			const parsed = JSON.parse(row.raw_device_info);
+			return sanitizeDeviceInfo(normalizeJSON(sanitizeDeviceInfo(parsed)));
+		} catch {
+			// Fall back to pre-normalized device_info
+		}
+	}
+	if (row.device_info) {
+		try {
+			const parsed = JSON.parse(row.device_info);
+			if (parsed && typeof parsed === "object") {
+				return parsed;
+			}
+		} catch {
+			// Return empty object if corrupted
+		}
 	}
 	return {};
 };

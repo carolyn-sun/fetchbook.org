@@ -1,5 +1,5 @@
 import type { APIRoute } from "astro";
-import { sign } from "hono/jwt";
+import { sanitizeReturnTo, signSessionToken } from "../../../utils/auth";
 import { typedEnv as env } from "../../../utils/env";
 
 export const GET: APIRoute = async ({ url, redirect, cookies }) => {
@@ -18,6 +18,9 @@ export const GET: APIRoute = async ({ url, redirect, cookies }) => {
 	// State is valid; delete the cookie as it is single-use
 	cookies.delete("github_oauth_state", { path: "/" });
 
+	const returnTo = sanitizeReturnTo(cookies.get("github_oauth_return")?.value);
+	cookies.delete("github_oauth_return", { path: "/" });
+
 	let tokenRes: Response;
 	try {
 		tokenRes = await fetch("https://github.com/login/oauth/access_token", {
@@ -33,26 +36,20 @@ export const GET: APIRoute = async ({ url, redirect, cookies }) => {
 			}),
 		});
 	} catch {
-		// Network or connectivity error when contacting GitHub
 		return new Response("Failed to contact GitHub OAuth endpoint", {
 			status: 502,
 		});
 	}
 
-	// Handle non-2xx responses and potential non-JSON bodies from GitHub
 	if (!tokenRes.ok) {
-		// Try to read and discard response body (may be HTML or plain text)
 		try {
 			await tokenRes.text();
 		} catch {
-			// Ignore body read errors; we'll return a generic message
+			// Ignore body read errors
 		}
-
 		return new Response(
 			"GitHub OAuth token exchange failed. Please restart the login flow.",
-			{
-				status: 400,
-			},
+			{ status: 400 },
 		);
 	}
 
@@ -62,33 +59,48 @@ export const GET: APIRoute = async ({ url, redirect, cookies }) => {
 	} catch {
 		return new Response(
 			"Invalid response from GitHub when fetching access token",
-			{
-				status: 502,
-			},
+			{ status: 502 },
 		);
 	}
-	if (!tokenData.access_token)
+	if (!tokenData.access_token) {
 		return new Response("Failed to get access token from GitHub", {
 			status: 400,
 		});
+	}
 
-	const userRes = await fetch("https://api.github.com/user", {
-		headers: {
-			Authorization: `Bearer ${tokenData.access_token}`,
-			"User-Agent": "fetchbook-app",
-		},
-	});
+	let userRes: Response;
+	try {
+		userRes = await fetch("https://api.github.com/user", {
+			headers: {
+				Authorization: `Bearer ${tokenData.access_token}`,
+				"User-Agent": "fetchbook-app",
+			},
+		});
+	} catch {
+		return new Response("Failed to contact GitHub user API", { status: 502 });
+	}
 
-	if (!userRes.ok)
+	if (!userRes.ok) {
 		return new Response("Failed to get user data from GitHub API", {
 			status: 400,
 		});
-	const userData = (await userRes.json()) as any;
+	}
+
+	let userData: any;
+	try {
+		userData = await userRes.json();
+	} catch {
+		return new Response("Invalid response from GitHub user API", {
+			status: 502,
+		});
+	}
+
 	const username = userData.login;
 	const githubId = userData.id;
 
-	if (!username || !githubId)
+	if (!username || typeof githubId !== "number") {
 		return new Response("GitHub account has no valid login", { status: 400 });
+	}
 
 	// If the user has renamed their GitHub account, update all their devices
 	await env.DB.prepare(
@@ -104,12 +116,10 @@ export const GET: APIRoute = async ({ url, redirect, cookies }) => {
 		.bind(githubId, username)
 		.run();
 
-	const payload = {
-		username,
-		github_id: githubId,
-		exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7, // 7 days
-	};
-	const token = await sign(payload, env.JWT_SECRET, "HS256");
+	const token = await signSessionToken(
+		{ username, github_id: githubId },
+		env.JWT_SECRET,
+	);
 
 	cookies.set("auth_token", token, {
 		httpOnly: true,
@@ -119,5 +129,5 @@ export const GET: APIRoute = async ({ url, redirect, cookies }) => {
 		sameSite: "lax",
 	});
 
-	return redirect("/");
+	return redirect(returnTo);
 };
