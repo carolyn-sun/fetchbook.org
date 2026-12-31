@@ -1,10 +1,12 @@
 ---
-import { getLogoForOS } from '../logos';
+import { getLogoForOS } from "../logos";
 
 interface Props {
-  username: string;
-  info: Record<string, any>;
+	username: string;
+	info: Record<string, any>;
 }
+
+const HIDDEN_KEYS = new Set(["User@Host", "OS_ID", "OS_ID_LIKE"]);
 
 const { username, info } = Astro.props;
 const keys = Object.keys(info);
@@ -16,12 +18,12 @@ const keys = Object.keys(info);
 		<pre
 			class="hide-on-mobile terminal-logo-box"
 			set:html={getLogoForOS(
-				info.Host,
 				info.OS_ID,
 				info.OS_ID_LIKE,
 				info.OS,
 				info.os,
 				info.Os,
+				info.Host,
 			)}
 		></pre>
 		<div class="terminal-details">
@@ -30,7 +32,7 @@ const keys = Object.keys(info);
 			</div>
 			<div class="terminal-separator">-------------------------</div>
 			{keys.map((key) => {
-				if (key === "User@Host") return null;
+				if (HIDDEN_KEYS.has(key)) return null;
 				const val = info[key];
 				if (typeof val === "string" || typeof val === "number") {
 					return (

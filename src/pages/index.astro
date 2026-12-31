@@ -1,45 +1,43 @@
 ---
-import Layout from '../layouts/Layout.astro';
-import { sign } from 'hono/jwt';
-import FastfetchRender from '../components/FastfetchRender.astro';
-import { normalizeJSON } from '../utils/fastfetch';
+import FastfetchRender from "../components/FastfetchRender.astro";
+import Layout from "../layouts/Layout.astro";
+import { signCliToken } from "../utils/auth";
+import { typedEnv as env } from "../utils/env";
+import { safeParseDeviceInfo } from "../utils/fastfetch";
 
 const user = Astro.locals.user;
-import { typedEnv as env } from "../utils/env";
 
 const recentRes = await env.DB.prepare(
 	"SELECT username FROM devices WHERE is_public = 1 GROUP BY username ORDER BY MAX(created_at) DESC LIMIT 30",
 ).all();
-const recentUsers = (recentRes.results || []).map((r: any) => String(r.username));
+const recentUsers = (recentRes.results || []).map((r: any) =>
+	String(r.username),
+);
 
-const latestDeviceRes = await env.DB.prepare(
-	"SELECT * FROM devices WHERE is_public = 1 ORDER BY created_at DESC, id DESC LIMIT 1"
-).first() as any;
+const latestDeviceRes = (await env.DB.prepare(
+	"SELECT * FROM devices WHERE is_public = 1 ORDER BY created_at DESC, id DESC LIMIT 1",
+).first()) as any;
 
 const origin = Astro.url.origin;
 
 let cliToken = "";
 let cliCommand = "";
 if (user) {
-	cliToken = await sign(
-		{
-			username: user.username,
-			github_id: user.github_id,
-			exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 365 * 10,
-		},
-		env.JWT_SECRET,
-		"HS256",
-	);
-	cliCommand = `curl -X POST -H 'Content-Type: application/json; charset=utf-8' -H 'Authorization: Bearer ${cliToken}' -d "$(fastfetch --format json)" "${origin}/api/upload"`;
+	cliToken = await signCliToken(user, env.JWT_SECRET);
+	cliCommand = `fastfetch --format json | curl -X POST -H 'Content-Type: application/json; charset=utf-8' -H 'Authorization: Bearer ${cliToken}' --data-binary @- "${origin}/api/upload"`;
 }
 ---
 
 <Layout title="fetchbook">
 	{latestDeviceRes && (
-		<div style="margin-bottom: 4rem;">
-			<h2 style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 1rem;">
+		<section style="margin-bottom: 4rem;">
+			<h2 class="section-header-row">
 				<span>Latest Upload</span>
-				<a href={`/user/${latestDeviceRes.username}`} style="font-size: 1rem; color: #666; text-decoration: underline;">
+				<a
+					href={`/user/${encodeURIComponent(String(latestDeviceRes.username))}`}
+					class="nav-link"
+					style="font-size: 1rem;"
+				>
 					{latestDeviceRes.username}'s fetchbook
 				</a>
 			</h2>
@@ -47,11 +45,7 @@ if (user) {
 				<div class="terminal-container" style="margin-top: 0;">
 					<FastfetchRender
 						username={latestDeviceRes.username}
-						info={
-							latestDeviceRes.raw_device_info
-								? normalizeJSON(JSON.parse(latestDeviceRes.raw_device_info as string))
-								: JSON.parse(latestDeviceRes.device_info as string)
-						}
+						info={safeParseDeviceInfo(latestDeviceRes)}
 					/>
 					<div class="card-time-wrapper">
 						<span class="card-time">
@@ -62,25 +56,25 @@ if (user) {
 					</div>
 				</div>
 			</div>
-			
+
 			<div style="text-align: center; margin-top: 2rem;">
 				<a href="/random" class="primary-btn">
 					Explore a random fetchbook ✨
 				</a>
 			</div>
-		</div>
+		</section>
 	)}
 
-	<div style="margin-bottom: 3rem;">
+	<section style="margin-bottom: 3rem;">
 		<h2>Upload Your Device</h2>
-		<p style="color: #555; margin-bottom: 1.5rem;">
+		<p class="secondary-text" style="margin-bottom: 1.5rem;">
 			You can upload your device configuration using the web interface or
 			directly from your terminal. Both methods require{" "}
 			<a
 				href="https://github.com/fastfetch-cli/fastfetch"
 				target="_blank"
 				rel="noopener"
-				style="color: #000; font-weight: bold;"
+				style="font-weight: bold;"
 			>
 				fastfetch
 			</a>
@@ -92,18 +86,15 @@ if (user) {
 				<div class="card-header-row" style="margin-bottom: 12px;">
 					<h3 class="card-note-title">💻 Your CLI Upload Command</h3>
 				</div>
-				<p style="margin: 0 0 16px 0; font-size: 0.9rem; color: #666;">
-					Run this command directly in your terminal to easily upload your setup. Keep it secret!
+				<p class="muted-text" style="margin: 0 0 16px 0; font-size: 0.9rem;">
+					Run this command directly in your terminal to upload your setup. Keep your token secret!
 				</p>
 				<div style="margin-bottom: 20px;">
-					<strong style="font-size: 0.85rem; color: #555; display: block; margin-bottom: 8px;">
+					<strong class="secondary-text" style="font-size: 0.85rem; display: block; margin-bottom: 8px;">
 						Linux / macOS (Bash/Zsh)
 					</strong>
 					<div style="display: flex; gap: 8px; align-items: center;">
-						<div
-							class="code-inline-box"
-							style="margin: 0; flex: 1; font-size: 0.85rem; padding: 10px; border-radius: 4px; border: 1px solid #ced4da; background: #fff; white-space: pre-wrap; word-break: break-all;"
-						>curl -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer <span class="blur-hover" style="filter: blur(4px); transition: filter 0.2s; cursor: pointer; background: #eee;">{cliToken}</span>' -d "$(fastfetch --format json)" "{origin}/api/upload"</div>
+						<div class="code-inline-box">fastfetch --format json | curl -X POST -H 'Content-Type: application/json; charset=utf-8' -H 'Authorization: Bearer <span class="blur-hover" title="Click or hover to reveal">{cliToken}</span>' --data-binary @- "{origin}/api/upload"</div>
 						<button
 							type="button"
 							class="copy-token-btn primary-btn"
@@ -115,10 +106,10 @@ if (user) {
 				</div>
 
 				<div>
-					<strong style="font-size: 0.85rem; color: #555; display: block; margin-bottom: 8px;">
+					<strong class="secondary-text" style="font-size: 0.85rem; display: block; margin-bottom: 8px;">
 						Windows
 					</strong>
-					<div style="font-size: 0.85rem; color: #333; line-height: 1.5;">
+					<div class="secondary-text" style="font-size: 0.85rem; line-height: 1.5;">
 						<p style="margin: 0 0 8px 0;">
 							We recommend using the copy method to upload on Windows to
 							correctly parse CJK or other non-ASCII characters.
@@ -126,13 +117,11 @@ if (user) {
 						<ol style="margin: 0; padding-left: 20px;">
 							<li>
 								Install fastfetch:{" "}
-								<code style="background: #f1f3f5; padding: 2px 4px; border-radius: 3px;">
-									winget install fastfetch
-								</code>
+								<code class="inline-code">winget install fastfetch</code>
 							</li>
 							<li>
 								Run in terminal (CMD / PowerShell):{" "}
-								<code style="background: #f1f3f5; padding: 2px 4px; border-radius: 3px;">
+								<code class="inline-code">
 									cmd /c "fastfetch --format json &gt; %TEMP%\temp.json &amp; notepad %TEMP%\temp.json"
 								</code>
 							</li>
@@ -144,6 +133,7 @@ if (user) {
 		)}
 
 		<form
+			id="web-upload-form"
 			action="/api/web-upload"
 			method="post"
 			class="card"
@@ -154,6 +144,7 @@ if (user) {
 					<div class="card-header-row" style="margin-bottom: 16px;">
 						<h3 class="card-note-title">🌐 Upload via Web</h3>
 					</div>
+					<div id="web-upload-error" class="alert-error" hidden></div>
 					<label class="form-group">
 						<strong class="form-label-title">
 							Device Info (JSON ONLY)
@@ -163,7 +154,7 @@ if (user) {
 							class="form-textarea"
 							rows="6"
 							required
-							placeholder="Paste raw fastfetch JSON output..."
+							placeholder="Paste raw fastfetch JSON output (or drop a .json file here)..."
 						></textarea>
 					</label>
 
@@ -185,59 +176,33 @@ if (user) {
 					</button>
 				</>
 			) : (
-				<div style="padding: 1rem; background: #fff3cd; color: #856404; border-radius: 4px; text-align: center; font-weight: bold;">
-					Please Login with GitHub to upload your device.
+				<div class="alert-warning" style="text-align: center;">
+					<p style="margin: 0 0 12px 0; font-weight: bold;">
+						Please Login with GitHub to upload your device.
+					</p>
+					<a href="/auth/github/login" class="primary-btn">
+						Login with GitHub
+					</a>
 				</div>
 			)}
 		</form>
-
-		<script>
-			// Allow drag & drop of fastfetch json files directly into the textarea!
-			const textarea = document.querySelector('textarea[name="device_info"]') as HTMLTextAreaElement;
-			if (textarea) {
-				textarea.addEventListener('dragover', (e) => {
-					e.preventDefault();
-					textarea.style.border = '2px dashed #007bff';
-				});
-				textarea.addEventListener('dragleave', (e) => {
-					e.preventDefault();
-					textarea.style.border = '1px solid #ccc';
-				});
-				textarea.addEventListener('drop', (e) => {
-					e.preventDefault();
-					textarea.style.border = '1px solid #ccc';
-					const file = e.dataTransfer?.files[0];
-					if (file) {
-						const reader = new FileReader();
-						reader.onload = (event) => {
-							if (event.target?.result) {
-								textarea.value = event.target.result as string;
-							}
-						};
-						reader.readAsText(file);
-					}
-				});
-			}
-		</script>
-	</div>
+	</section>
 
 	{recentUsers.length > 0 && (
-		<div style="margin-bottom: 4rem;">
-			<h3 style="text-align: center; margin-bottom: 1.5rem; color: #666;">
+		<section style="margin-bottom: 4rem;">
+			<h3 class="muted-text" style="text-align: center; margin-bottom: 1.5rem;">
 				Recently Updated
 			</h3>
-			<div
-				style="display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0.5rem 1rem; max-width: 900px; margin: 0 auto; text-align: center;"
-			>
-				{recentUsers.map((u: any) => (
+			<div class="recent-users-grid">
+				{recentUsers.map((u: string) => (
 					<a
-						href={`/user/${u}`}
-						style="display: block; color: #333; text-decoration: underline; font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"
+						href={`/user/${encodeURIComponent(u)}`}
+						class="recent-user-link"
 					>
 						{u}
 					</a>
 				))}
 			</div>
-		</div>
+		</section>
 	)}
 </Layout>
