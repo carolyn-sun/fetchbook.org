@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { buildOwnershipFilter } from "../../../utils/auth";
 import { typedEnv as env } from "../../../utils/env";
 
 export const POST: APIRoute = async ({ locals, redirect }) => {
@@ -6,12 +7,9 @@ export const POST: APIRoute = async ({ locals, redirect }) => {
 	if (!user) {
 		return new Response("Unauthorized", { status: 401 });
 	}
-	await env.DB.prepare(
-		user.github_id
-			? "DELETE FROM devices WHERE github_id = ?"
-			: "DELETE FROM devices WHERE username = ?",
-	)
-		.bind(user.github_id || user.username)
+	const ownership = buildOwnershipFilter(user);
+	await env.DB.prepare(`DELETE FROM devices WHERE ${ownership.clause}`)
+		.bind(...ownership.params)
 		.run();
 	return redirect("/privacy");
 };

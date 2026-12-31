@@ -17,7 +17,7 @@ export const GET: APIRoute = async ({ redirect, url }) => {
 	}
 	const randomUser = randomRes.results?.[0]?.username;
 	if (randomUser) {
-		return redirect(`/user/${randomUser}`);
+		return redirect(`/user/${encodeURIComponent(String(randomUser))}`);
 	}
 	return redirect("/");
 };
