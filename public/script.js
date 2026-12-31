@@ -37,19 +37,28 @@ document.addEventListener("DOMContentLoaded", () => {
 		});
 	}
 
-	// Localize <time> elements from UTC to visitor's local timezone
+	// Localize <time> elements from UTC to visitor's local timezone in fixed YYYY-MM-DD HH:mm UTC±X format
+	const pad2 = (n) => String(n).padStart(2, "0");
+	const formatUtcOffset = (date) => {
+		const offsetMinutes = -date.getTimezoneOffset();
+		if (offsetMinutes === 0) return "UTC";
+		const sign = offsetMinutes > 0 ? "+" : "-";
+		const abs = Math.abs(offsetMinutes);
+		const hours = Math.floor(abs / 60);
+		const mins = abs % 60;
+		return mins === 0
+			? `UTC${sign}${hours}`
+			: `UTC${sign}${hours}:${pad2(mins)}`;
+	};
+
 	document.querySelectorAll("time[datetime]").forEach((el) => {
 		const dt = el.getAttribute("datetime");
 		if (!dt) return;
 		const parsed = new Date(dt);
 		if (Number.isNaN(parsed.getTime())) return;
-		el.textContent = `Uploaded at ${parsed.toLocaleString(undefined, {
-			year: "numeric",
-			month: "short",
-			day: "numeric",
-			hour: "2-digit",
-			minute: "2-digit",
-		})}`;
+		const datePart = `${parsed.getFullYear()}-${pad2(parsed.getMonth() + 1)}-${pad2(parsed.getDate())}`;
+		const timePart = `${pad2(parsed.getHours())}:${pad2(parsed.getMinutes())}`;
+		el.textContent = `Uploaded at ${datePart} ${timePart} ${formatUtcOffset(parsed)}`;
 	});
 
 	// Progressive enhancement for Web Upload form (preserves textarea on error)
