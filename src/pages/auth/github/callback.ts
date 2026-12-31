@@ -2,16 +2,37 @@ import type { APIRoute } from "astro";
 import { sanitizeReturnTo, signSessionToken } from "../../../utils/auth";
 import { typedEnv as env } from "../../../utils/env";
 
+const textError = (message: string, status: number) =>
+	new Response(message, {
+		status,
+		headers: {
+			"Content-Type": "text/plain; charset=utf-8",
+			"Cache-Control": "no-store",
+		},
+	});
+
 export const GET: APIRoute = async ({ url, redirect, cookies }) => {
 	const code = url.searchParams.get("code");
-	if (!code) return new Response("Missing code parameter", { status: 400 });
+	if (!code) return textError("Missing code parameter", 400);
 
 	const state = url.searchParams.get("state");
 	const storedState = cookies.get("github_oauth_state")?.value;
-	if (!state || !storedState || state !== storedState) {
-		return new Response(
-			"Invalid or missing state parameter (CSRF protection blocked the login).",
-			{ status: 400 },
+	if (!state) {
+		return textError(
+			"Missing state parameter (CSRF protection blocked the login).",
+			400,
+		);
+	}
+	if (!storedState) {
+		return textError(
+			"Missing OAuth state cookie. Please restart the login flow.",
+			400,
+		);
+	}
+	if (state !== storedState) {
+		return textError(
+			"OAuth state mismatch (CSRF protection blocked the login). Please restart the login flow.",
+			400,
 		);
 	}
 
@@ -28,6 +49,7 @@ export const GET: APIRoute = async ({ url, redirect, cookies }) => {
 			headers: {
 				"Content-Type": "application/json",
 				Accept: "application/json",
+				"User-Agent": "fetchbook-app",
 			},
 			body: JSON.stringify({
 				client_id: env.GITHUB_CLIENT_ID,
@@ -35,21 +57,24 @@ export const GET: APIRoute = async ({ url, redirect, cookies }) => {
 				code,
 			}),
 		});
-	} catch {
-		return new Response("Failed to contact GitHub OAuth endpoint", {
-			status: 502,
-		});
+	} catch (err) {
+		console.error("Failed to contact GitHub OAuth endpoint:", err);
+		return textError("Failed to contact GitHub OAuth endpoint", 502);
 	}
 
 	if (!tokenRes.ok) {
+		let errBody = "";
 		try {
-			await tokenRes.text();
+			errBody = (await tokenRes.text()).slice(0, 300);
 		} catch {
 			// Ignore body read errors
 		}
-		return new Response(
-			"GitHub OAuth token exchange failed. Please restart the login flow.",
-			{ status: 400 },
+		console.error(
+			`GitHub OAuth token exchange failed (HTTP ${tokenRes.status}): ${errBody}`,
+		);
+		return textError(
+			`GitHub OAuth token exchange failed (HTTP ${tokenRes.status}). Please restart the login flow.`,
+			400,
 		);
 	}
 
@@ -57,15 +82,17 @@ export const GET: APIRoute = async ({ url, redirect, cookies }) => {
 	try {
 		tokenData = await tokenRes.json();
 	} catch {
-		return new Response(
+		return textError(
 			"Invalid response from GitHub when fetching access token",
-			{ status: 502 },
+			502,
 		);
 	}
 	if (!tokenData.access_token) {
-		return new Response("Failed to get access token from GitHub", {
-			status: 400,
-		});
+		console.error(
+			"GitHub OAuth token exchange returned no access_token:",
+			tokenData.error || "unknown",
+		);
+		return textError("Failed to get access token from GitHub", 400);
 	}
 
 	let userRes: Response;
@@ -76,30 +103,31 @@ export const GET: APIRoute = async ({ url, redirect, cookies }) => {
 				"User-Agent": "fetchbook-app",
 			},
 		});
-	} catch {
-		return new Response("Failed to contact GitHub user API", { status: 502 });
+	} catch (err) {
+		console.error("Failed to contact GitHub user API:", err);
+		return textError("Failed to contact GitHub user API", 502);
 	}
 
 	if (!userRes.ok) {
-		return new Response("Failed to get user data from GitHub API", {
-			status: 400,
-		});
+		console.error(`GitHub user API failed (HTTP ${userRes.status})`);
+		return textError(
+			`Failed to get user data from GitHub API (HTTP ${userRes.status})`,
+			400,
+		);
 	}
 
 	let userData: any;
 	try {
 		userData = await userRes.json();
 	} catch {
-		return new Response("Invalid response from GitHub user API", {
-			status: 502,
-		});
+		return textError("Invalid response from GitHub user API", 502);
 	}
 
 	const username = userData.login;
 	const githubId = userData.id;
 
 	if (!username || typeof githubId !== "number") {
-		return new Response("GitHub account has no valid login", { status: 400 });
+		return textError("GitHub account has no valid login", 400);
 	}
 
 	// If the user has renamed their GitHub account, update all their devices
@@ -129,5 +157,7 @@ export const GET: APIRoute = async ({ url, redirect, cookies }) => {
 		sameSite: "lax",
 	});
 
-	return redirect(returnTo);
+	const response = redirect(returnTo);
+	response.headers.set("Cache-Control", "no-store");
+	return response;
 };
