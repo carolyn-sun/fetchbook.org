@@ -34,5 +34,7 @@ export const GET: APIRoute = ({ request, redirect, cookies }) => {
 	const url = `https://github.com/login/oauth/authorize?client_id=${env.GITHUB_CLIENT_ID}&scope=read:user&state=${encodeURIComponent(
 		state,
 	)}`;
-	return redirect(url);
+	const response = redirect(url);
+	response.headers.set("Cache-Control", "no-store");
+	return response;
 };
