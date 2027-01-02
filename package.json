@@ -31,7 +31,7 @@
 		"@cloudflare/workers-types": "^4.20240320.1",
 		"@types/node": "^25.5.0",
 		"husky": "^9.1.7",
-		"lint-staged": "^16.4.0",
+		"lint-staged": "^17.0.0",
 		"typescript": "^5.9.3",
 		"vitest": "^4.1.1",
 		"wrangler": "^4.76.0"
