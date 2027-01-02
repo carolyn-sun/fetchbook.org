@@ -29,7 +29,7 @@
 		"@astrojs/check": "^0.9.8",
 		"@biomejs/biome": "^2.4.8",
 		"@cloudflare/workers-types": "^4.20240320.1",
-		"@types/node": "^25.5.0",
+		"@types/node": "^26.0.0",
 		"husky": "^9.1.7",
 		"lint-staged": "^16.4.0",
 		"typescript": "^5.9.3",
